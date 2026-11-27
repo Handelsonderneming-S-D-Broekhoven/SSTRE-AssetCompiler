@@ -85,11 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
     te.add_argument("meta", type=Path, help="sidecar JSON written by tex-decode")
     te.add_argument("frames", type=Path, nargs="+")
     te.add_argument("-o", "--output", type=Path, required=True)
+    te.add_argument("--32bit", dest="force_32bit", action="store_true",
+                    help="also set TEX_32BIT (flag bit 1); default keeps the sidecar flags")
     tr = sub.add_parser("tex-replace",
                         help="write a higher-resolution replacement with identical logical size")
     tr.add_argument("original", type=Path)
     tr.add_argument("frames", type=Path, nargs="+")
     tr.add_argument("-o", "--output", type=Path, required=True)
+    tr.add_argument("--no-32bit", dest="force_32bit", action="store_false",
+                    help="keep the original flags exactly (default: set TEX_32BIT, flag bit 1)")
     tx = sub.add_parser("tex-extract", help="extract a user-selected texture set (local only)")
     tx.add_argument("root", type=Path)
     tx.add_argument("--selection", type=Path, required=True)
@@ -182,11 +186,15 @@ def _tex_cmd(args) -> int:
         if args.cmd == "tex-encode":
             meta = json.loads(args.meta.read_text(encoding="utf-8"))
             tex = texio.texture_from_export(meta.get("texture", meta), frames)
+            if args.force_32bit:
+                tex.flags |= ct.FLAG_32BIT
         else:
-            tex = ct.make_replacement(ct.decode(args.original.read_bytes()), frames)
+            tex = ct.make_replacement(ct.decode(args.original.read_bytes()), frames,
+                                      force_32bit=args.force_32bit)
         args.output.write_bytes(ct.encode(tex))
         print(f"{args.output}: {tex.width}x{tex.height} px, mex {tex.mex_width}x"
-              f"{tex.mex_height}, firstMip {tex.first_mip}, fineMips {tex.fine_mips}",
+              f"{tex.mex_height}, firstMip {tex.first_mip}, fineMips {tex.fine_mips}, "
+              f"flags 0x{tex.flags:x}",
               file=sys.stderr)
         return 0
     if args.cmd == "tex-extract":

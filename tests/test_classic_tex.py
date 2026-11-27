@@ -199,3 +199,35 @@ def test_cli_tex_commands(tmp_path, capsys):
     assert (rep.width, rep.mex_width, rep.first_mip) == (32, 32, 0)
     assert main(["tex-replace", str(src), str(tmp_path / "hi.png"), str(tmp_path / "hi.png"),
                  "-o", str(tmp_path / "bad.tex")]) == 1  # frame count mismatch -> error
+
+
+def test_replacement_sets_32bit_flag_by_default():
+    orig = ct.decode(_v4_bytes([_pattern(8, 8, alpha=True)], ct.FLAG_ALPHA, 32, 32, 2, 4))
+    assert not orig.flags & ct.FLAG_32BIT
+    rep = ct.make_replacement(orig, [_pattern(16, 16, seed=3)])
+    back = ct.decode(ct.encode(rep))
+    assert back.flags == ct.FLAG_ALPHA | ct.FLAG_32BIT
+    keep = ct.make_replacement(orig, [_pattern(16, 16, seed=3)], force_32bit=False)
+    assert keep.flags == orig.flags
+    # an original that already has the bit keeps it either way
+    o2 = ct.decode(_v4_bytes([_pattern(8, 8, alpha=False)], ct.FLAG_32BIT, 16, 16, 1, 4))
+    assert ct.make_replacement(o2, [_pattern(16, 16, alpha=False)], force_32bit=False).flags == ct.FLAG_32BIT
+
+
+def test_cli_32bit_options(tmp_path):
+    pytest.importorskip("PIL")
+    from sstre_assetcompiler import texio
+    from sstre_assetcompiler.cli import main
+    src = tmp_path / "t.tex"
+    src.write_bytes(_v4_bytes([_pattern(8, 8, alpha=False)], 0, 32, 32, 2, 4))
+    texio.save_png(_pattern(16, 16, alpha=False, seed=2), tmp_path / "hi.png")
+    assert main(["tex-replace", str(src), str(tmp_path / "hi.png"), "-o", str(tmp_path / "a.tex")]) == 0
+    assert ct.decode((tmp_path / "a.tex").read_bytes()).flags == ct.FLAG_32BIT
+    assert main(["tex-replace", str(src), str(tmp_path / "hi.png"), "-o", str(tmp_path / "b.tex"),
+                 "--no-32bit"]) == 0
+    assert ct.decode((tmp_path / "b.tex").read_bytes()).flags == 0
+    out = tmp_path / "dec"
+    assert main(["tex-decode", str(src), "-o", str(out)]) == 0
+    assert main(["tex-encode", str(out / "t.json"), str(out / "t.png"), "-o", str(tmp_path / "c.tex"),
+                 "--32bit"]) == 0
+    assert ct.decode((tmp_path / "c.tex").read_bytes()).flags == ct.FLAG_32BIT
