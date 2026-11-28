@@ -154,6 +154,13 @@ def test_package_layout_and_provenance(ws):
     recorded = {f["path"]: f["sha256"] for f in doc["files"]}
     assert all(recorded[p] == "sha256:" + h for p, h in files.items() if p != pkg.MANIFEST_PATH)
     assert str(ws["tmp"]) not in (out / pkg.MANIFEST_PATH).read_text(encoding="utf-8")
+    assert doc["games"] == ["classic_tfe"] and doc["summary"]["otherGameAssets"] == 0
+
+
+def test_package_skips_other_games(ws):
+    doc = pkg.package(ws["plan"], ws["tmp"] / "tse", classic_roots={"classic_tse": ws["root"]})
+    assert doc["assets"] == [] and doc["summary"]["otherGameAssets"] == 4
+    assert [f["path"] for f in doc["files"]] == ["Scripts/SSTRE/TextureProfile.ini"]
 
 
 def test_package_is_deterministic(ws):

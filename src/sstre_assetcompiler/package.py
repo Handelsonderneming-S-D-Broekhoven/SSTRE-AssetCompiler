@@ -288,7 +288,11 @@ def package(plan_path: Path, out: Path, *, classic_roots: dict[str, Path], hd_di
     assets = []
     with tempfile.TemporaryDirectory(prefix="sstre-pkg-", dir=out.parent if out.parent.exists() else None) as td:
         tmp = Path(td)
+        out_of_scope = 0
         for e in sorted(manifest["assets"], key=lambda e: e["assetId"]):
+            if e["assetId"].split(":", 1)[0] not in classic_roots:
+                out_of_scope += 1  # another game: not part of this overlay
+                continue
             rec = _package_asset(e, cidx, hidx, packs, pack_refs, enc, tmp, files, profile,
                                  force_32bit=force_32bit, targets=targets)
             if rec is not None:
@@ -305,6 +309,7 @@ def package(plan_path: Path, out: Path, *, classic_roots: dict[str, Path], hd_di
                                   for c in profile["engineSettings"]["cvars"]]}
     flist = [{"path": p, "sha256": _bytes_sha(b), "bytes": len(b)} for p, b in sorted(files.items())]
     body = {
+        "games": sorted(classic_roots),
         "plan": {"planHash": manifest["planHash"], "effectiveConfigHash": manifest["effectiveConfigHash"],
                  "configId": eff.get("configId", ""), "platformProfile": eff["platformProfile"]["id"],
                  "platformProfileHash": eff["platformProfile"]["hash"],
@@ -320,7 +325,7 @@ def package(plan_path: Path, out: Path, *, classic_roots: dict[str, Path], hd_di
         "kind": "sstre-runtime-overlay",
         "generator": {"name": GENERATOR_NAME, "version": __version__},
         **body,
-        "summary": _summary(assets, flist),
+        "summary": dict(_summary(assets, flist), otherGameAssets=out_of_scope),
         "packageHash": content_hash(body),
         "localOnly": True,
     }

@@ -242,3 +242,22 @@ def test_vulkan_pool_budget_per_game(tmp_path):
     # the main (2 GiB, report) estimate is refreshed after the reduction
     assert m["summary"]["budget"]["estimatedBytes"] == sum(
         e["platform"]["estimatedBytes"] for e in m["assets"])
+
+
+def test_budget_reduces_pending_ai_targets_before_existing_sizes(tmp_path):
+    from layer_fixtures import make_workspace
+    from sstre_assetcompiler import layers
+    big, small = "classic_tfe:textures/syn/big.tex", "classic_tfe:textures/syn/small.tex"
+    recs = [rec(big, "hd", "R08_upscale_with_detail", category="props", classic_px=(64, 64),
+                cands=[cand("hd:big", (256, 256), (64, 64))], selected="hd:big"),
+            rec(small, classic_px=(32, 32))]
+    prof = plat.load_builtin("pc-default")
+    prof["memoryBudget"] = {"bytes": 256 * 256 * 3 + 32 * 32 * 3, "accountingTarget": "raster",
+                            "includeMips": False, "policy": "reduce-largest"}
+    p = make_workspace(tmp_path / "a", config(**{"ai-enhancement": {"qualityProfile": "standard"}},
+                                              platformProfile=prof), recs)
+    m = layers.build_plan(p, [tmp_path / "a" / "records"])
+    # the existing (larger) HD source is kept; the pending x4 target is cut first
+    assert entry(m, big)["platform"]["textures"][0]["targetPx"] == [256, 256]
+    assert entry(m, small)["processing"]["status"] == "platform-capped"
+    assert m["summary"]["budget"]["withinBudget"] and m["summary"]["budget"]["budgetHalvings"] == 2

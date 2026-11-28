@@ -342,6 +342,10 @@ def _game_of(asset_id: str) -> str:
     return asset_id.split(":", 1)[0] if ":" in asset_id else ""
 
 
+def _phase(e: dict) -> int:
+    return 0 if any("plannedPx" in t for t in e["platform"]["textures"]) else 1
+
+
 def _enforce(entries: list[dict], profile: dict, *, budget: int | None, policy: str | None,
              target: str, include_mips: bool, fmt_override: str | None, label: str,
              record_bytes: bool) -> dict:
@@ -356,10 +360,13 @@ def _enforce(entries: list[dict], profile: dict, *, budget: int | None, policy: 
     halvings = 0
     if budget is not None and total > budget and policy == "reduce-largest":
         by_id = {e["assetId"]: e for e in entries}
-        heap = [(-b, aid) for aid, b in sizes.items() if b > 0]
+        # Pending AI targets (plannedPx) are reduced before sizes that exist
+        # (Classic, HD or an AI output already produced); inside each phase
+        # the largest asset goes first, ties by asset ID.
+        heap = [(_phase(by_id[aid]), -b, aid) for aid, b in sizes.items() if b > 0]
         heapq.heapify(heap)
         while total > budget and heap:
-            nb, aid = heapq.heappop(heap)
+            _, nb, aid = heapq.heappop(heap)
             e = by_id[aid]
             tex = e["platform"]["textures"]
             alb = next((t for t in tex if t["role"] == "albedo"), tex[0])
@@ -384,7 +391,7 @@ def _enforce(entries: list[dict], profile: dict, *, budget: int | None, policy: 
             total += new - sizes[aid]
             sizes[aid] = new
             halvings += 1
-            heapq.heappush(heap, (-new, aid))
+            heapq.heappush(heap, (_phase(e), -new, aid))
     if record_bytes:
         for e in entries:
             e["platform"]["estimatedBytes"] = sizes[e["assetId"]]
