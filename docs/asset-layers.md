@@ -139,7 +139,9 @@ Both PC profiles set `sam_iVideoSetup=3` (custom setup, so the shipped
 (32-bit OpenGL uploads), as recommended by EXP-016. The packager writes them
 to `Scripts/SSTRE/TextureProfile.ini` (CRLF, deterministic); activate it with
 `SeriousSam.exe +script Scripts\SSTRE\TextureProfile.ini` (EXP-016 used the
-same `+script` mechanism). The shipped `GLSettings` scripts are never written,
+same `+script` mechanism), or with `include "Scripts\SSTRE\TextureProfile.ini";` from
+another startup script: EXP-019 observed that only the last `+script` argument
+of a command line is executed. The shipped `GLSettings` scripts are never written,
 and a profile cannot name one. `tex_iNormalSize` = N limits every upload to
 4^N pixels, so `textureLimits.maxPixels` must not exceed 4^N (checked).
 Note that these console variables are persistent in the runtime: after one
