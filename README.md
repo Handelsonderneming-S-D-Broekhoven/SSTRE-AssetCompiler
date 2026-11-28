@@ -14,9 +14,10 @@ archive inventory (`sstre-ac detect`, `sstre-ac inventory`), a lossless Classic
 Classic/HD/HD-art source selector (`sstre-ac select-source`, see
 [docs/source-selection.md](./docs/source-selection.md)), and the layered build
 planner with platform profiles (`sstre-ac plan`, `validate-config`, `profiles`,
-see [docs/asset-layers.md](./docs/asset-layers.md)). Everything reads
-installs without modifying them and writes to a local workspace. There is no
-packaging yet. The format research it builds on is in the SSTRE umbrella
+see [docs/asset-layers.md](./docs/asset-layers.md)), and a packager that turns
+a plan into a runtime overlay (`sstre-ac package`: loose `.tex`, RT `.ktx2`
+overrides, the engine settings script and a provenance manifest). Everything
+reads installs without modifying them and writes to a local workspace. The format research it builds on is in the SSTRE umbrella
 (`docs/research/RD-002-hd-assets.md`, `docs/experiments/EXP-012-*`).
 
 ## Role
@@ -82,7 +83,9 @@ installs, extracts nothing to disk and runs no game binaries.
 | `texio.py`, `texextract.py` | PNG + JSON sidecar export/import; extraction of a user-selected texture set; round-trip counts |
 | `source_select.py` | per-asset Classic/HD/HD-art selection with metrics, ordered rules and `source-selection.schema.json` records |
 | `layers.py` | ADR-0009 asset layers: build-config → resolved per-asset plan and frozen effective build manifest (`build-manifest.schema.json`) |
-| `platform_profiles.py` | declarative platform profiles (`data/platform-profiles/`): size limits, formats per target, mip policy, memory budget, preprocessing |
+| `platform_profiles.py` | declarative platform profiles (`data/platform-profiles/`): size limits, formats per target, mip policy, memory budgets (incl. the Vulkan texture pool), preprocessing, engine settings script |
+| `levelscope.py` | per-level asset scope from the world dictionary (`sstre-ac level-scope`) |
+| `package.py`, `ktx2.py` | runtime overlay packager (plan → `.tex` / `.ktx2` / settings script / package manifest); clean-room KTX 2.0 RGBA8 writer and header reader |
 | `jcs.py` | RFC 8785 canonical JSON and `sha256:` content hashes |
 
 Set up and test (pytest uses synthetic fixtures generated at test time; the

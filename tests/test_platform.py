@@ -26,15 +26,17 @@ def test_builtin_profiles_load(profile):
     plat.check_profile(profile)
 
 
-def test_pc_default_is_the_exp012_limit():
+def test_pc_default_is_the_exp016_upload_limit():
     p = plat.load_builtin("pc-default")
     lim = p["textureLimits"]
-    assert lim["maxPixels"] == 2048 * 4096
-    assert plat.violations(2048, 4096, lim) == []        # loaded in EXP-012
+    assert lim["maxPixels"] == 2048 * 2048 == plat.upload_area_limit(p)  # tex_iNormalSize=11
     assert plat.violations(2048, 2048, lim) == []
-    assert "max-pixels" in plat.violations(4096, 4096, lim)  # crashed in EXP-012
+    assert plat.violations(4096, 1024, lim) == []
+    assert "max-pixels" in plat.violations(2048, 4096, lim)  # would be reduced at upload
     assert plat.clamp_size(4096, 4096, p)[0] == (2048, 2048)
-    assert plat.clamp_size(8192, 4096, p)[0] == (4096, 2048)
+    assert plat.clamp_size(8192, 4096, p)[0] == (2048, 1024)
+    low = plat.load_builtin("pc-low-memory")
+    assert plat.upload_area_limit(low) == 1024 * 1024 == low["textureLimits"]["maxPixels"]
     leg = plat.load_builtin("legacy-constrained")
     assert leg["status"] == "hypothetical"
     assert all(t["status"] == "not-validated" for t in leg["targets"])
@@ -105,11 +107,14 @@ def test_profile_clamping_in_plan(tmp_path):
     assert e["platform"]["textures"][0]["targetPx"] == [2048, 2048]
     assert e["platform"]["actions"][0]["action"] == "downscale"
     assert "downscale:halve-until-fit:lanczos3:linear-light" in e["platform"]["textures"][0]["preprocessing"]
-    m = plan(tmp_path / "b", config(**{"ai-enhancement": {"qualityProfile": "standard"}},
-                                    platformProfile="pc-low-memory"), recs)
+    m = plan(tmp_path / "b", config(**{"ai-enhancement": {"qualityProfile": "standard"}}), recs)
     p = entry(m, A_CLASSIC)["processing"]
     assert p["plannedClampedFrom"] == [4096, 2048] and p["plannedPx"] == [2048, 1024]
-    assert entry(m, "classic_tfe:big.tex")["platform"]["textures"][0]["targetPx"] == [2048, 2048]
+    m = plan(tmp_path / "c", config(**{"ai-enhancement": {"qualityProfile": "standard"}},
+                                    platformProfile="pc-low-memory"), recs)
+    p = entry(m, A_CLASSIC)["processing"]
+    assert p["status"] == "platform-capped"  # 1024x1024 upload area: no gain over 1024x512
+    assert entry(m, "classic_tfe:big.tex")["platform"]["textures"][0]["targetPx"] == [1024, 1024]
     assert m["effectiveConfig"]["platformProfile"]["id"] == "pc-low-memory"
 
 
@@ -167,3 +172,109 @@ def test_ai_target_respects_first_mip_and_budget(tmp_path):
     prof["memoryBudget"]["bytes"] = 3 * 64 * 64 * 3
     m = plan(tmp_path / "c", config(**{"ai-enhancement": {"qualityProfile": "standard"}}, platformProfile=prof), recs)
     assert {entry(m, f"classic_tfe:s{i}.tex")["processing"]["status"] for i in range(3)} == {"platform-capped"}
+
+
+def test_engine_settings_script_is_deterministic():
+    p = plat.load_builtin("pc-default")
+    path, data = plat.settings_script(p)
+    assert path == "Scripts/SSTRE/TextureProfile.ini"
+    text = data.decode("ascii")
+    assert "\r\n" in text and "\n" not in text.replace("\r\n", "")
+    body = [ln for ln in text.split("\r\n") if ln and not ln.startswith("//")]
+    assert body[:3] == ["sam_iVideoSetup = 3;", "tex_iNormalSize = 11;", "tex_iNormalQuality = 22;"]
+    assert body[-1].startswith('Echo("SSTRE: engine settings pc-default')
+    assert plat.settings_script(copy.deepcopy(p)) == (path, data)
+    low = plat.settings_script(plat.load_builtin("pc-low-memory"))[1].decode()
+    assert "tex_iNormalSize = 10;" in low
+    assert plat.settings_script(plat.load_builtin("legacy-constrained")) is None
+    q = copy.deepcopy(p)
+    q["engineSettings"]["cvars"].append({"name": "sam_strX", "value": "a b"})
+    q["engineSettings"]["cvars"].append({"name": "gfx_fX", "value": 0.5})
+    t = plat.settings_script(q)[1].decode()
+    assert 'sam_strX = "a b";' in t and "gfx_fX = 0.5;" in t
+
+
+def test_engine_settings_and_budget_errors():
+    p = plat.load_builtin("pc-default")
+    for mutate, msg in [
+        (lambda q: q["engineSettings"].update(script="Scripts/GLSettings/Initial.ini"), "GLSettings"),
+        (lambda q: q["engineSettings"].update(script="../x.ini"), "relative"),
+        (lambda q: q["engineSettings"]["cvars"].append({"name": "tex_iNormalSize", "value": 1}), "duplicate"),
+        (lambda q: q["engineSettings"]["cvars"].append({"name": "bad name", "value": 1}), "invalid"),
+        (lambda q: q["engineSettings"]["cvars"].append({"name": "x_b", "value": True}), "integer"),
+        (lambda q: q["engineSettings"]["cvars"].append({"name": "x_s", "value": 'a"b'}), "quotes"),
+        (lambda q: q["engineSettings"]["cvars"][1].update(value=10), "upload area"),
+        (lambda q: q["additionalBudgets"].append(dict(q["additionalBudgets"][0])), "duplicate budgetId"),
+        (lambda q: q["additionalBudgets"][0].update(accountingTarget="gpu"), "accountingTarget"),
+        (lambda q: q["additionalBudgets"][0].update(accountingFormat="xyz"), "accountingFormat"),
+        (lambda q: q["additionalBudgets"][0].update(scope="level"), "scope"),
+        (lambda q: q["additionalBudgets"][0].update(bytes=0), "positive"),
+    ]:
+        q = copy.deepcopy(p)
+        mutate(q)
+        with pytest.raises(plat.ProfileError, match=msg):
+            plat.check_profile(q)
+
+
+def test_vulkan_pool_budget_per_game(tmp_path):
+    prof = plat.load_builtin("pc-default")
+    pool = prof["additionalBudgets"][0]
+    assert pool["bytes"] == 536870912 == 256 * 256 * 4 * 4 * 512 * 3 // 3  # EXP-016 pool size
+    # shrink the pool so that 2 HD textures of one game do not fit; RGBA8 is counted, not rgb8
+    pool["bytes"] = 512 * 512 * 4 + 256 * 256 * 4
+    pool["includeMips"] = False
+    recs = [rec(f"{g}:t{i}.tex", "hd", "R08_upscale_with_detail", classic_px=(128, 128),
+                cands=[cand(f"hd:{g}{i}", (512, 512), (128, 128))], selected=f"hd:{g}{i}")
+            for g in ("classic_tfe", "classic_tse") for i in range(2)]
+    m = plan(tmp_path / "a", config(platformProfile=prof), recs)
+    extra = m["summary"]["budget"]["additionalBudgets"]
+    assert [(b["budgetId"], b["group"]) for b in extra] == [("vulkan-texture-pool", "classic_tfe"),
+                                                            ("vulkan-texture-pool", "classic_tse")]
+    for b in extra:
+        assert b["estimatedBytesBefore"] == 2 * 512 * 512 * 4 and b["withinBudget"]
+        assert b["accountingFormat"] == "rgba8" and b["budgetHalvings"] == 1
+    for g in ("classic_tfe", "classic_tse"):
+        sizes = [entry(m, f"{g}:t{i}.tex")["platform"]["textures"][0]["targetPx"] for i in range(2)]
+        assert sizes == [[256, 256], [512, 512]]  # ties broken by asset ID
+        act = entry(m, f"{g}:t0.tex")["platform"]["actions"][-1]
+        assert act == {"action": "budget-halve", "from": [512, 512], "to": [256, 256],
+                       "detail": "vulkan-texture-pool"}
+    # the main (2 GiB, report) estimate is refreshed after the reduction
+    assert m["summary"]["budget"]["estimatedBytes"] == sum(
+        e["platform"]["estimatedBytes"] for e in m["assets"])
+
+
+def test_budget_reduces_pending_ai_targets_before_existing_sizes(tmp_path):
+    from layer_fixtures import make_workspace
+    from sstre_assetcompiler import layers
+    big, small = "classic_tfe:textures/syn/big.tex", "classic_tfe:textures/syn/small.tex"
+    recs = [rec(big, "hd", "R08_upscale_with_detail", category="props", classic_px=(64, 64),
+                cands=[cand("hd:big", (256, 256), (64, 64))], selected="hd:big"),
+            rec(small, classic_px=(32, 32))]
+    prof = plat.load_builtin("pc-default")
+    prof["memoryBudget"] = {"bytes": 256 * 256 * 3 + 32 * 32 * 3, "accountingTarget": "raster",
+                            "includeMips": False, "policy": "reduce-largest"}
+    p = make_workspace(tmp_path / "a", config(**{"ai-enhancement": {"qualityProfile": "standard"}},
+                                              platformProfile=prof), recs)
+    m = layers.build_plan(p, [tmp_path / "a" / "records"])
+    # the existing (larger) HD source is kept; the pending x4 target is cut first
+    assert entry(m, big)["platform"]["textures"][0]["targetPx"] == [256, 256]
+    assert entry(m, small)["processing"]["status"] == "platform-capped"
+    assert m["summary"]["budget"]["withinBudget"] and m["summary"]["budget"]["budgetHalvings"] == 2
+
+
+def test_budget_on_pending_target_keeps_map_sizes(tmp_path):
+    from layer_fixtures import make_workspace
+    from sstre_assetcompiler import layers
+    a = "classic_tfe:models/syn/m.tex"
+    recs = [rec(a, "classic_with_hd_maps", "R11_degraded_copy", category="props", classic_px=(64, 64),
+                cands=[cand("hd:m", (64, 64), (64, 64), maps={"normal": "n"})], maps=["normal"],
+                maps_cand="hd:m")]
+    prof = plat.load_builtin("pc-default")
+    prof["memoryBudget"] = {"bytes": 64 * 64 * 3 + 1, "accountingTarget": "raster", "includeMips": False,
+                            "policy": "reduce-largest"}
+    p = make_workspace(tmp_path / "a", config(**{"ai-enhancement": {"qualityProfile": "conservative"}},
+                                              platformProfile=prof), recs)
+    e = entry(layers.build_plan(p, [tmp_path / "a" / "records"]), a)
+    assert e["processing"]["status"] == "platform-capped"
+    assert next(t for t in e["platform"]["textures"] if t["role"] == "normal")["targetPx"] == [64, 64]

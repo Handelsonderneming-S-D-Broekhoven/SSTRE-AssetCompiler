@@ -58,6 +58,11 @@ TAG_BAST = b"BAST"
 TAG_DFNM = b"DFNM"
 
 FLAG_ALPHA = 0x1
+# Flag bit 1. Observed only on background/UI textures (EXP-012); documented in
+# SSTRE EXP-016 as the "32-bit" flag: without it the OpenGL renderer uploads
+# ordinary textures as 16-bit (RGB5/RGBA4, dithered) with the shipped
+# settings. Replacements set it by default (``make_replacement``).
+FLAG_32BIT = 0x2
 ANIM_NAME_BYTES = 32
 DEFAULT_SECONDS_PER_FRAME = 0.02  # observed default of single-frame textures
 
@@ -502,9 +507,14 @@ def from_rgba(frames: list[np.ndarray], *, mex_width: int | None = None,
         animations=list(animations) if animations else [])
 
 
-def make_replacement(original: ClassicTexture, frames: list[np.ndarray]) -> ClassicTexture:
+def make_replacement(original: ClassicTexture, frames: list[np.ndarray], *,
+                     force_32bit: bool = True) -> ClassicTexture:
     """A v4 texture with the *same logical size (mex)*, flags and animations
     as ``original`` but new pixels, e.g. at 2x or 4x pixel density.
+
+    ``force_32bit`` (default) additionally sets :data:`FLAG_32BIT`, so that a
+    higher-quality replacement is not stored at 16 bits per pixel by the
+    OpenGL renderer (EXP-016). ``False`` keeps the original flags exactly.
 
     ``firstMip`` drops by log2(scale). ``fineMips`` keeps its distance to the
     full mip count ([ASM] semantics of the field are not observed; in 84% of
@@ -530,7 +540,7 @@ def make_replacement(original: ClassicTexture, frames: list[np.ndarray]) -> Clas
     new = from_rgba(frames, mex_width=original.mex_width, mex_height=original.mex_height,
                     animations=original.animations, alpha=original.has_alpha_channel,
                     fine_mips=max(0, full_mip_count(w, h) - deficit),
-                    extra_flags=original.flags)
+                    extra_flags=original.flags | (FLAG_32BIT if force_32bit else 0))
     return replace(new, base_texture=original.base_texture)
 
 
