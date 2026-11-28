@@ -184,6 +184,28 @@ proprietary assets: keep them local (GATE-05).
 - The firstMip cap also limits the RT target, because one target size is
   planned per texture.
 
+## Per-level asset scope
+
+```sh
+sstre-ac level-scope <Classic install> --edition classic_tfe --level Levels/01_Hatshepsut.wld     [--level ...] -o scope.json
+sstre-ac plan --config build-config.json --selection <records> [--assets facts.json]     --scope scope.json [--scope ...] --out plan.json
+```
+
+`level-scope` reads every complete `DICT` chunk of the world files (black-box
+observation: `DICT`, int32 count, `DFNM` + int32 length + name per entry,
+`DEND`) and keeps the `.tex` names that exist in the install's archives. Each
+entry carries header facts (size, firstMip, alpha mode, frames, file hash) and a
+path-based fallback category (`levelscope.CATEGORY_RULES`), which the planner
+uses only for assets without a selection record. Textures that entity classes
+load from code, or that models name internally, are not in the world dictionary
+and so not in the scope [ASM].
+
+`plan --scope` plans exactly the union of the given scopes (several levels of
+one game are deduplicated by asset ID); the scope files also count as asset
+facts after any `--assets` files (earlier files win per field). The scope is
+recorded in `effectiveConfig.assetScope`. With a scope, per-game budgets such as
+the Vulkan pool count only the scoped assets.
+
 ## Packaging a runtime overlay
 
 ```sh

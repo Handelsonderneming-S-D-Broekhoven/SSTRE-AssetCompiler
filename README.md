@@ -84,6 +84,7 @@ installs, extracts nothing to disk and runs no game binaries.
 | `source_select.py` | per-asset Classic/HD/HD-art selection with metrics, ordered rules and `source-selection.schema.json` records |
 | `layers.py` | ADR-0009 asset layers: build-config → resolved per-asset plan and frozen effective build manifest (`build-manifest.schema.json`) |
 | `platform_profiles.py` | declarative platform profiles (`data/platform-profiles/`): size limits, formats per target, mip policy, memory budgets (incl. the Vulkan texture pool), preprocessing, engine settings script |
+| `levelscope.py` | per-level asset scope from the world dictionary (`sstre-ac level-scope`) |
 | `package.py`, `ktx2.py` | runtime overlay packager (plan → `.tex` / `.ktx2` / settings script / package manifest); clean-room KTX 2.0 RGBA8 writer and header reader |
 | `jcs.py` | RFC 8785 canonical JSON and `sha256:` content hashes |
 
