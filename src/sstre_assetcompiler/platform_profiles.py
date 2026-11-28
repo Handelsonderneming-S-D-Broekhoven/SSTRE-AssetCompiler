@@ -376,7 +376,10 @@ def _enforce(entries: list[dict], profile: dict, *, budget: int | None, policy: 
                 continue
             if never_below and cpx and (w // 2 < cpx[0] or h // 2 < cpx[1]):
                 continue
+            pending = _phase(e) == 0
             for t in tex:
+                if pending and "plannedPx" not in t:
+                    continue  # only the pending target shrinks; existing maps keep their size
                 key = "plannedPx" if "plannedPx" in t else "targetPx"
                 tw, th = t[key]
                 t[key] = [max(1, tw // 2), max(1, th // 2)]

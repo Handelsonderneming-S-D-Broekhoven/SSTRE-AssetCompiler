@@ -261,3 +261,20 @@ def test_budget_reduces_pending_ai_targets_before_existing_sizes(tmp_path):
     assert entry(m, big)["platform"]["textures"][0]["targetPx"] == [256, 256]
     assert entry(m, small)["processing"]["status"] == "platform-capped"
     assert m["summary"]["budget"]["withinBudget"] and m["summary"]["budget"]["budgetHalvings"] == 2
+
+
+def test_budget_on_pending_target_keeps_map_sizes(tmp_path):
+    from layer_fixtures import make_workspace
+    from sstre_assetcompiler import layers
+    a = "classic_tfe:models/syn/m.tex"
+    recs = [rec(a, "classic_with_hd_maps", "R11_degraded_copy", category="props", classic_px=(64, 64),
+                cands=[cand("hd:m", (64, 64), (64, 64), maps={"normal": "n"})], maps=["normal"],
+                maps_cand="hd:m")]
+    prof = plat.load_builtin("pc-default")
+    prof["memoryBudget"] = {"bytes": 64 * 64 * 3 + 1, "accountingTarget": "raster", "includeMips": False,
+                            "policy": "reduce-largest"}
+    p = make_workspace(tmp_path / "a", config(**{"ai-enhancement": {"qualityProfile": "conservative"}},
+                                              platformProfile=prof), recs)
+    e = entry(layers.build_plan(p, [tmp_path / "a" / "records"]), a)
+    assert e["processing"]["status"] == "platform-capped"
+    assert next(t for t in e["platform"]["textures"] if t["role"] == "normal")["targetPx"] == [64, 64]
