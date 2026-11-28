@@ -2,7 +2,8 @@
 
 Module: `src/sstre_assetcompiler/layers.py` (layers, plan),
 `platform_profiles.py` (platform profiles) and `jcs.py` (canonical JSON). CLI:
-`sstre-ac plan`, `sstre-ac validate-config`, `sstre-ac profiles`.
+`sstre-ac plan`, `sstre-ac validate-config`, `sstre-ac profiles`; packaging:
+`src/sstre_assetcompiler/package.py`, `ktx2.py`, CLI `sstre-ac package`.
 Specification: SSTRE ADR-0009. Schemas (SSTRE umbrella `schemas/`):
 `build-config`, `build-manifest`, `platform-profile`, `layer-approvals` and
 `asset-pack`. Measurements: SSTRE `docs/experiments/EXP-015-asset-layers-profiles.md`.
@@ -107,8 +108,8 @@ default format per role slot (`color-opaque`, `color-alpha`, `normal`,
 
 | Profile | Status | Limits | Targets | Budget |
 |---|---|---|---|---|
-| `pc-default` | provisional | ≤ 4096 per axis, short edge ≤ 2048, ≤ 8 388 608 px (EXP-012: 2048×4096 loads, 4096×4096 crashes), firstMip density cap | `raster`: `.tex` v4 RGB8/RGBA8, validated; `rt`: KTX2 BC7/BC5/BC4 (RGBA8 allowed), reader validated (EXP-014), render test pending | 2 GiB raster, report only |
-| `pc-low-memory` | provisional | ≤ 2048 per axis, ≤ 4 Mpx | as above, BC1 for opaque colour on RT; only normal maps | 512 MiB raster, reduce largest first |
+| `pc-default` | provisional | ≤ 4096 per axis, short edge ≤ 2048, ≤ 4 194 304 px (the 2048² upload area of `tex_iNormalSize=11`, EXP-016), firstMip density cap | `raster`: `.tex` v4 RGB8/RGBA8, validated; `rt`: KTX2 BC7/BC5/BC4 (RGBA8 allowed), render-tested (EXP-009) | 2 GiB raster, report only; Vulkan texture pool 512 MiB per game, reduce largest first |
+| `pc-low-memory` | provisional | ≤ 2048 per axis, ≤ 1 048 576 px (`tex_iNormalSize=10`) | as above, BC1 for opaque colour on RT; only normal maps | 512 MiB raster and the Vulkan pool, reduce largest first |
 | `legacy-constrained` | **hypothetical** | ≤ 512, power of two | 16-bit, palettised, ASTC, ETC2: all **not validated** placeholders | 32 MiB, may go below Classic |
 
 The hypothetical profile has invented round numbers and contains no platform-SDK
@@ -122,7 +123,32 @@ information. Applying a profile:
    (ties: asset ID) until the total fits, never below the Classic size when
    `neverBelowClassic` is set. Planned AI sizes count and are reduced first; an
    AI gain that the budget removes entirely becomes `platform-capped`;
-5. formats per target and role, and the ordered preprocessing steps.
+5. further budgets (`additionalBudgets`, in profile order), e.g. the Vulkan
+   texture pool, with the same policy; `scope: per-game` budgets are applied
+   per asset-ID prefix (`classic_tfe`, `classic_tse`), since one runtime loads
+   one game. Their results are listed in `summary.budget.additionalBudgets`
+   and their halvings carry the budget ID as `detail`;
+6. formats per target and role, and the ordered preprocessing steps.
+
+### Engine settings
+
+`engineSettings` lists console variables the runtime needs for the profile.
+Both PC profiles set `sam_iVideoSetup=3` (custom setup, so the shipped
+`GLSettings` scripts do not overwrite the values), `tex_iNormalSize`
+(11 on `pc-default`, 10 on `pc-low-memory`) and `tex_iNormalQuality=22`
+(32-bit OpenGL uploads), as recommended by EXP-016. The packager writes them
+to `Scripts/SSTRE/TextureProfile.ini` (CRLF, deterministic); activate it with
+`SeriousSam.exe +script Scripts\SSTRE\TextureProfile.ini` (EXP-016 used the
+same `+script` mechanism). The shipped `GLSettings` scripts are never written,
+and a profile cannot name one. `tex_iNormalSize` = N limits every upload to
+4^N pixels, so `textureLimits.maxPixels` must not exceed 4^N (checked).
+Note that these console variables are persistent in the runtime: after one
+run with the script they stay set until changed.
+
+The fixed Classic-VK Vulkan texture pool (EXP-016: 536 870 912 bytes, every
+format stored as RGBA8, not growable) is recorded as the `vulkan-texture-pool`
+budget with `accountingFormat: rgba8`. It counts all planned assets of a game,
+which is an upper bound for one level.
 
 Every change is an action in `platform.actions`. Material maps share the
 candidate's size (`pxAssumed`) until the HD plugin records map sizes.
@@ -151,7 +177,41 @@ proprietary assets: keep them local (GATE-05).
 
 - Records do not carry firstMip; the density cap applies only to assets with
   facts (EXP-012 headroom: about 83 % of textures allow ≥ 4×).
-- The planner plans; it does not convert, compress or write `.tex`/`.ktx2`.
+- The planner plans; `sstre-ac package` (below) executes the plan.
 - Map sizes are assumed equal to the candidate size.
 - The firstMip cap also limits the RT target, because one target size is
   planned per texture.
+
+## Packaging a runtime overlay
+
+```sh
+sstre-ac package --plan plan.json --classic-root classic_tfe=<Classic TFE install> \
+    [--hd-images <HD image dir>] [--pack-dir <asset-pack dir>] [--bc-encoder <compressonatorcli>] \
+    [--targets raster,rt] [--no-32bit] [--force] --out <overlay dir>
+```
+
+The packager re-checks `planHash`, reads every packaged asset's Classic `.tex`
+from the given install and checks it against the plan, and checks AI and
+override outputs and HD sources against the hashes the plan recorded. It
+writes, relative to the game root:
+
+| Output | When | Content |
+|---|---|---|
+| `<virtual path>.tex` | albedo is not the Classic original (HD, AI, override) | v4 replacement with the Classic mex, frames 1 only; `TEX_32BIT` set (unless `--no-32bit`); size = the planned size fitted to Classic × 2^k, k ≤ firstMip |
+| `OverridenTextures/Compressed/<path>.ktx2` | as above, or when material maps are applied | RT albedo (EXP-002/EXP-009 layout; RT prefers it over the loose `.tex`) |
+| `…_n.ktx2` | an HD normal map is applied | X/Y/Z in R/G/B; the two-channel HD layout (X in alpha, Y in green) is detected and expanded |
+| `…_rme.ktx2` | an HD gloss map is applied | R = 255 − gloss (green channel), G = metallic 0, B = emission 0 [ASM: conversion choice] |
+| `Scripts/SSTRE/TextureProfile.ini` | the profile has `engineSettings` | see above |
+| `SSTRE/package-manifest.json` | always | provenance: plan and profile hashes, options and encoders, per asset the inputs (with hashes) and every output with its steps, the file list with SHA-256, `packageHash` |
+
+KTX2 files use the profile's RT format per role. With `--bc-encoder` (an
+external `compressonatorcli`, `-fd <BCn> -miplevels 20`, as in EXP-002) BC1/BC3/
+BC4/BC5/BC7 are produced and the result is checked (vkFormat and size);
+without it the built-in clean-room writer (`ktx2.py`, from the Khronos KTX 2.0
+specification) writes RGBA8 with a box-filtered mip chain, recorded as a
+`format-fallback` step. AO and height maps have no RT slot and are listed as
+skipped. Multi-frame and effect textures are not packaged.
+
+The package is deterministic (no timestamps or absolute paths; the same
+inputs give byte-identical files and `packageHash`). It references proprietary
+assets: keep it local (GATE-05).

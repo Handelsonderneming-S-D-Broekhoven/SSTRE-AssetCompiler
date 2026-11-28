@@ -51,7 +51,17 @@ model and brush UVs are authored against.
 sstre-ac tex-info  FILE.tex
 sstre-ac tex-decode FILE.tex -o OUTDIR           # PNG per frame + JSON sidecar
 sstre-ac tex-encode OUTDIR/FILE.json OUTDIR/FILE.png [...] -o NEW.tex
-sstre-ac tex-replace ORIGINAL.tex HIGHER_RES.png [...] -o NEW.tex
+sstre-ac tex-replace ORIGINAL.tex HIGHER_RES.png [...] -o NEW.tex [--no-32bit]
 sstre-ac tex-extract INSTALL --selection SEL.json -o OUTDIR   # local only
 sstre-ac tex-roundtrip INSTALL [...]             # counts only
 ```
+
+## Flag bit 1 (`TEX_32BIT`)
+
+EXP-012 observed flag bit 1 only on background and UI textures. EXP-016
+documents it as the "32-bit" flag: with the shipped settings the OpenGL
+renderer stores a texture without it as 16-bit (RGB5 / RGBA4, dithered).
+`make_replacement` and `tex-replace` therefore set it on replacements by
+default; `--no-32bit` (`force_32bit=False`) keeps the original flags exactly.
+`tex-encode` keeps the sidecar flags (it re-encodes originals byte-identically)
+unless `--32bit` is given.
