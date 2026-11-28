@@ -466,6 +466,10 @@ def _emit_map(rec, files, enc, tmp, hidx, m, tex, stem):
     a = _load_png(p)
     steps = [f"input:{_bytes_sha(p.read_bytes())}"]
     want = tuple(tex["targetPx"]) if tex else (a.shape[1], a.shape[0])
+    if want[0] > a.shape[1] or want[1] > a.shape[0]:
+        # the plan assumes the candidate size for maps; never upscale a smaller map
+        steps.append(f"map-smaller-than-planned:{a.shape[1]}x{a.shape[0]}<{want[0]}x{want[1]}")
+        want = (min(want[0], a.shape[1]), min(want[1], a.shape[0]))
     if role == "normal":
         lay = normal_layout(a)
         steps.append(f"normal-layout:{lay}->rgb")

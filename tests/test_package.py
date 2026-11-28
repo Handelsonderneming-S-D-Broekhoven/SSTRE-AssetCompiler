@@ -73,7 +73,7 @@ def ws(tmp_path):
     texio.save_png(nm, hd / "prop_nm.png")
     gm = _pat(32, 32, 11)
     texio.save_png(gm, hd / "prop_gm.png")
-    texio.save_png(nm[:16, :16].copy(), hd / "maps_nm.png")
+    texio.save_png(nm[:8, :8].copy(), hd / "maps_nm.png")  # smaller than the planned 16x16
     texio.save_png(_pat(16, 16, 12), hd / "maps.png")
     prop_c = cand("hd_tfe:syn/prop", (32, 32), (16, 16), maps={"normal": "n", "gloss": "g"})
     maps_c = cand("hd_tfe:syn/maps", (16, 16), (16, 16), maps={"normal": "n"})
@@ -149,6 +149,8 @@ def test_package_layout_and_provenance(ws):
     assert not any(o["target"] == "raster" for o in by_id[MAPS]["outputs"])  # Classic stays in the archive
     n = next(o for o in by_id[PROP]["outputs"] if o["role"] == "normal")
     assert "normal-layout:ag->rgb" in n["steps"] and "format-fallback:bc5->rgba8" in n["steps"]
+    mn = next(o for o in by_id[MAPS]["outputs"] if o["role"] == "normal")
+    assert mn["px"] == [8, 8] and any(x.startswith("map-smaller-than-planned") for x in mn["steps"])
     assert doc["engineSettings"]["cvars"][1] == {"name": "tex_iNormalSize", "value": 11}
     assert doc["plan"]["planHash"] == ws["manifest"]["planHash"]
     recorded = {f["path"]: f["sha256"] for f in doc["files"]}
