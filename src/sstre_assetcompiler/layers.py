@@ -305,19 +305,34 @@ def record_hash(rec: dict) -> str:
     return h
 
 
-def load_asset_facts(path: Path | None) -> dict[str, dict]:
-    """Asset facts by ID: a texture-set READY.json (with per-texture records)
-    or a JSON list of objects with ``asset_id`` and optional ``category``,
-    ``width_px``, ``height_px``, ``alpha_mode``, ``first_mip``,
-    ``source_sha256``, ``image_sha256``."""
+def load_asset_facts(path) -> dict[str, dict]:
+    """Asset facts by ID: a texture-set READY.json (with per-texture records),
+    an asset-scope document (``sstre-ac level-scope``) or a JSON list of
+    objects with ``asset_id`` and optional ``category``, ``width_px``,
+    ``height_px``, ``alpha_mode``, ``first_mip``, ``source_sha256``,
+    ``image_sha256``. A list of paths is merged in order: an earlier file's
+    value wins, a later file only fills fields that are missing."""
     if path is None:
         return {}
+    if isinstance(path, (list, tuple)):
+        out: dict[str, dict] = {}
+        for p in path:
+            for aid, f in load_asset_facts(p).items():
+                cur = out.setdefault(aid, {})
+                for k, v in f.items():
+                    cur.setdefault(k, v)
+        return out
     path = Path(path)
     doc = _json(path)
-    rows = doc["textures"] if isinstance(doc, dict) and "textures" in doc else doc
+    if isinstance(doc, dict) and "textures" in doc:
+        rows = doc["textures"]
+    elif isinstance(doc, dict) and doc.get("kind") == "sstre-asset-scope":
+        rows = doc["assets"]
+    else:
+        rows = doc
     out = {}
     for r in rows:
-        f = dict(r)
+        f = {"asset_id": r} if isinstance(r, str) else dict(r)
         if "record" in r:
             rec = _json(path.parent / r["record"])
             tex = rec.get("texture", {})
@@ -757,8 +772,31 @@ def _finish_platform(entries: list[dict], profile: dict) -> None:
 
 # ---------------------------------------------------------------- plan ----
 
-def build_plan(config_path: Path, selection: list[Path], assets: Path | None = None,
-               only_listed: bool = False) -> dict:
+def load_scope(paths) -> tuple[set[str], dict] | tuple[None, None]:
+    """Union of the asset IDs of one or more asset-scope documents (or plain
+    JSON lists of IDs / of objects with ``asset_id``), plus a record of it."""
+    if not paths:
+        return None, None
+    ids: set[str] = set()
+    docs = []
+    for p in paths:
+        doc = _json(p)
+        if isinstance(doc, dict) and doc.get("kind") == "sstre-asset-scope":
+            these = {a["asset_id"] for a in doc["assets"]}
+            docs.append({"scopeHash": doc["scopeHash"], "edition": doc["edition"],
+                         "levels": sorted(lv["level"] for lv in doc["levels"]), "assets": len(these)})
+        elif isinstance(doc, list):
+            these = {x if isinstance(x, str) else x["asset_id"] for x in doc}
+            docs.append({"scopeHash": content_hash(sorted(these)), "assets": len(these)})
+        else:
+            raise ConfigError(f"{p}: not an asset scope")
+        ids |= these
+    docs.sort(key=lambda d: d["scopeHash"])
+    return ids, {"assetIds": len(ids), "idsHash": content_hash(sorted(ids)), "sources": docs}
+
+
+def build_plan(config_path: Path, selection: list[Path], assets=None,
+               only_listed: bool = False, scope=None) -> dict:
     raw, base = load_config(config_path)
     cfg = normalize_config(raw)
     approvals, approvals_info = load_approvals(raw.get("approvals"), base)
@@ -766,14 +804,21 @@ def build_plan(config_path: Path, selection: list[Path], assets: Path | None = N
     ov_packs = [load_pack(r, base) for r in L["overrides"]["packs"]]
     ai_packs = [load_pack(r, base) for r in L["ai-enhancement"]["packs"]]
     records = load_records(selection)
-    facts = load_asset_facts(assets)
+    if isinstance(assets, (str, Path)):
+        assets = [assets]
+    fact_files = list(assets or []) + list(scope or [])  # scopes also carry facts; earlier files win
+    facts = load_asset_facts(fact_files or None)
+    assets = fact_files or None
+    scope_ids, scope_info = load_scope(scope)
     return resolve(cfg, approvals, approvals_info, ov_packs, ai_packs, records, facts,
-                   only_listed=only_listed, assets_hash=facts_hash(facts) if assets else None)
+                   only_listed=only_listed, assets_hash=facts_hash(facts) if assets else None,
+                   scope_ids=scope_ids, scope_info=scope_info)
 
 
 def resolve(cfg: dict, approvals: list[dict], approvals_info: dict | None, ov_packs: list[dict],
             ai_packs: list[dict], records: list[dict], facts: dict[str, dict], *,
-            only_listed: bool = False, assets_hash: str | None = None) -> dict:
+            only_listed: bool = False, assets_hash: str | None = None,
+            scope_ids: set[str] | None = None, scope_info: dict | None = None) -> dict:
     ctx = _Ctx(cfg, approvals, ov_packs, ai_packs)
     by_asset: dict[str, list[dict]] = {}
     for r in records:
@@ -796,6 +841,8 @@ def resolve(cfg: dict, approvals: list[dict], approvals_info: dict | None, ov_pa
                               "chosen": rs[0]["record_id"], "others": [r["record_id"] for r in rs[1:]]})
         chosen[aid] = rs[0]
     ids = set(facts) if only_listed else set(chosen) | set(facts)
+    if scope_ids is not None:  # per-level (or other) asset scope: plan exactly these assets
+        ids = set(scope_ids)
     entries = [resolve_asset(aid, chosen.get(aid), facts.get(aid), ctx) for aid in sorted(ids)]
     budget = plat.enforce_budget(entries, cfg["platformProfile"])
     for e in entries:  # keep the AI target in step with budget reductions
@@ -814,6 +861,8 @@ def resolve(cfg: dict, approvals: list[dict], approvals_info: dict | None, ov_pa
     _finish_platform(entries, cfg["platformProfile"])
     effective = effective_config(cfg, approvals_info, ov_packs, ai_packs, list(chosen.values()),
                                  assets_hash, only_listed)
+    if scope_info is not None:
+        effective["assetScope"] = scope_info
     body = {"effectiveConfig": effective, "assets": entries}
     manifest = {
         "manifestFormatVersion": MANIFEST_FORMAT_VERSION,

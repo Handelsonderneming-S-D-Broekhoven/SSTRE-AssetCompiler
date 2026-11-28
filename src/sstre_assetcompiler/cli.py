@@ -116,7 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--config", type=Path, required=True, help="build-config JSON")
     pl.add_argument("--selection", type=Path, action="append", required=True,
                     help="directory of sel-*.json records or a JSON file (repeatable)")
-    pl.add_argument("--assets", type=Path, help="asset facts: texture-set READY.json or a JSON list")
+    pl.add_argument("--assets", type=Path, action="append",
+                    help="asset facts: texture-set READY.json, asset scope or a JSON list (repeatable; "
+                         "earlier files win)")
+    pl.add_argument("--scope", type=Path, action="append",
+                    help="plan exactly the assets of these scopes (level-scope output; repeatable, union)")
     pl.add_argument("--only-listed", action="store_true",
                     help="plan only the assets listed in --assets")
     pl.add_argument("--out", type=Path, required=True, help="build manifest to write")
@@ -127,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
     vc.add_argument("--config", type=Path, required=True)
     vc.add_argument("--verify-files", action="store_true",
                     help="also re-hash every file listed in the asset packs")
+    ls = sub.add_parser("level-scope", help="asset scope (textures) of levels, from the world dictionary")
+    ls.add_argument("root", type=Path, help="Classic install (read-only)")
+    ls.add_argument("--edition", required=True, choices=SOURCE_EDITIONS)
+    ls.add_argument("--level", action="append", required=True, help="level virtual path (repeatable)")
+    ls.add_argument("-o", "--output", type=Path, required=True)
     pk = sub.add_parser("package", help="assemble a runtime overlay from a resolved plan (local only)")
     pk.add_argument("--plan", type=Path, required=True, help="build manifest written by 'plan'")
     pk.add_argument("--classic-root", action="append", required=True, type=_root_pair,
@@ -172,7 +181,7 @@ def _layer_cmd(args) -> int:
               f"{cfg['qualityProfileId']}; platform profile {cfg['platformProfile']['profileId']}",
               file=sys.stderr)
         return 0
-    manifest = layers.build_plan(args.config, args.selection, args.assets, args.only_listed)
+    manifest = layers.build_plan(args.config, args.selection, args.assets, args.only_listed, args.scope)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     if args.canonical:
         args.out.write_bytes(canonicalize(manifest) + b"\n")
@@ -239,6 +248,14 @@ def main(argv: list[str] | None = None) -> int:
             return _tex_cmd(args)
         if args.cmd in ("plan", "validate-config", "profiles"):
             return _layer_cmd(args)
+        if args.cmd == "level-scope":
+            from .jcs import dumps_pretty
+            from .levelscope import level_scope
+            doc = level_scope(args.root, args.edition, args.level)
+            args.output.write_bytes(dumps_pretty(doc).encode("utf-8"))
+            print(f"level-scope: {len(doc['levels'])} level(s), {len(doc['assets'])} textures, "
+                  f"{len(doc['missing'])} missing; scopeHash {doc['scopeHash']}", file=sys.stderr)
+            return 0
         if args.cmd == "package":
             from .package import package
             doc = package(args.plan, args.out, classic_roots=dict(args.classic_root),
