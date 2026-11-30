@@ -71,6 +71,7 @@ DEFAULT_SECONDS_PER_FRAME = 0.02  # observed default of single-frame textures
 MAX_PIXEL_SIDE = 1 << 14
 MAX_FRAMES = 1 << 12
 MAX_ANIMS = 1 << 12
+MAX_MIPS = 32  # a chain for the largest allowed side (2**14) has 15 levels
 MAX_NAME = 1 << 12
 
 
@@ -297,6 +298,8 @@ def _decode_frames(r: _Reader, tex: ClassicTexture, w: int, h: int) -> None:
             tex.frames.append([np.ascontiguousarray(a)])
         return
     mips = tex.v3_mip_count or 0
+    if not 1 <= mips <= MAX_MIPS:
+        raise TexCodecError(f"implausible v3 mip count {mips}")
     sizes = mip_sizes(w, h, mips)
     need = 2 * sum(a * b for a, b in sizes)
     if mips < 1 or tex.v3_frame_size != need:

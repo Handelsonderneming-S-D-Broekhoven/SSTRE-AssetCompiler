@@ -42,7 +42,7 @@ def archive_index(root: Path, *, include_mods: bool = False) -> dict[str, tuple[
     for a in archives:
         with zipfile.ZipFile(a) as zf:
             for info in zf.infolist():
-                if info.is_dir() or unsafe_reason(info.filename):
+                if info.filename.endswith("/") or unsafe_reason(info.filename):
                     continue
                 idx[info.filename.replace("\\", "/").casefold()] = (a, info.filename)
     return idx
