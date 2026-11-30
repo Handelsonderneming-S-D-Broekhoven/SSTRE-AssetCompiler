@@ -136,7 +136,7 @@ python SSTRE/scripts/validate_repo.py --root SSTRE-AssetCompiler --skip-schemas
 
 Copyright © 2026 Handelsonderneming S.D. Broekhoven, trading as ITEagle Europe, and contributors.
 
-License: GPL-3.0-only — licensed under the GNU General Public License, version 3 only ([`LICENSE`](LICENSE); machine-readable in [`REUSE.toml`](REUSE.toml)). See SSTRE [ADR-0006](https://github.com/Handelsonderneming-S-D-Broekhoven/SSTRE/blob/main/docs/adr/0006-licensing-boundaries.md) for the licensing boundaries between repositories. This repository must not contain code copied or ported from the GPL-2.0-only engine; anything that needs engine code runs as a separate GPL-2.0-only helper process or is implemented clean-room from a written specification. Third-party notices are added with the first third-party dependency.
+License: GPL-3.0-only — licensed under the GNU General Public License, version 3 only ([`LICENSE`](LICENSE); machine-readable in [`REUSE.toml`](REUSE.toml)). See SSTRE [ADR-0006](https://github.com/Handelsonderneming-S-D-Broekhoven/SSTRE/blob/main/docs/adr/0006-licensing-boundaries.md) for the licensing boundaries between repositories. This repository must not contain code copied or ported from the GPL-2.0-only engine; anything that needs engine code runs as a separate GPL-2.0-only helper process or is implemented clean-room from a written specification. Third-party dependencies and their licences are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 
 ## Related repositories
