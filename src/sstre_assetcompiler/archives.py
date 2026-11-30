@@ -82,7 +82,8 @@ def scan_archive(
     scan = ArchiveScan()
     with zipfile.ZipFile(path) as zf:
         for info in zf.infolist():
-            if info.is_dir():
+            # Not ZipInfo.is_dir(): it raises IndexError on an empty member name.
+            if info.filename.endswith("/"):
                 scan.directories += 1
                 continue
             scan.methods[info.compress_type] = scan.methods.get(info.compress_type, 0) + 1
